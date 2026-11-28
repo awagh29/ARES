@@ -22,12 +22,15 @@ mission:
   OutageWindowEndS: 80
 
 # Start points at 7 m altitude, at least 5.6 m apart, clear of buildings.
+# UAV3 starts mid-map in the 7 m gap between two buildings, 3.5 m from each
+# wall (hub dry runs: 4/4 victims and all slots reached; putting the faulty UAV2
+# there instead left the south-east victim unfound).
 # Rendezvous slots ("goal slots") are 6 m apart so the 3 m separation rule
 # (plus the hub's buffer) can hold with everyone parked.
 drones:
   - {id: UAV1, north: 0, east: 15, slot: [30, 35]}
   - {id: UAV2, north: 4, east: 19, slot: [30, 29]}
-  - {id: UAV3, north: 0, east: 23, slot: [24, 35]}
+  - {id: UAV3, north: 15, east: 10, slot: [24, 35]}
 
 # Victims on the ground (detected by a downward camera within 5 m with line of sight).
 victims:

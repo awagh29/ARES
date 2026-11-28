@@ -103,15 +103,16 @@ keep the MEX unless it matches the interpreted block.
 ```bash
 python3 run_tests.py --list                              # scenario ids
 python3 run_tests.py --scenario S0 --seed 1 --gui        # one run, watch it in the Gazebo window
-python3 run_tests.py --all --workers 3 --video           # 12 scenarios x 2 starts x seeds, 3 at a time, with videos
+python3 run_tests.py --all --workers 3 --video           # 12 scenarios x 3 starts x seeds, 3 at a time, with videos
 python3 run_tests.py --scenario S3 S4 --seeds 1-3        # a subset
 python3 run_tests.py --all --controller map-correction   # the other controller
 python3 run_tests.py --all --guidance vfh                # Atharva's earlier VFH stack instead of the planner
 python3 run_tests.py --report results/single_drone_map-temporal-cnn_planner   # rebuild a report
 ```
 
-Every scenario is flown from each start point in `starts:` (YAML; both at 7 m
-altitude, goal (30, 35)) and each seed. `--start W1` limits it to one start.
+Every scenario is flown from each start point in `starts:` (YAML: W1 (15, 0), W2
+(25, 0) and M1 (15, 10) mid-map between two buildings; all at 7 m altitude,
+goal (30, 35)) and each seed. `--start W1` limits it to one start.
 `--workers N` runs N simulations at once, each with its own MATLAB, Gazebo and
 ROS 2 domain (2 is safe on a 16 GB PC, 3 is the practical maximum); the longest
 runs (blackouts) start first.
@@ -150,7 +151,9 @@ campaign gets `REPORT.md`, `all_runs.csv`, `trajectories.png` and `clearance.png
 
 `run_swarm_tests.py` flies a three-drone search-and-rescue mission in one
 Gazebo world, each drone running the same CNN + planner in its own MATLAB
-session (in parallel). The drones talk only to the **hub**
+session (in parallel). Starts (`config/swarm_scenarios.yaml`, N/E m, 7 m
+altitude): UAV1 (0, 15), UAV2 (4, 19), UAV3 (15, 10) mid-map between two
+buildings. The drones talk only to the **hub**
 (`ares_gz/swarm/hub.py`, star topology, simulated radio delay and loss). The hub:
 
 - **shares a map**: fuses the drones' *measured* scans (never reconstructed

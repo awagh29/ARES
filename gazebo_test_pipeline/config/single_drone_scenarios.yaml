@@ -38,6 +38,7 @@ mission:
 starts:
   - {id: W1, north: 15, east: 0, note: "west edge between buildings; straight path blocked by 3 buildings"}
   - {id: W2, north: 25, east: 0, note: "north-west; straight path grazes the northern building"}
+  - {id: M1, north: 15, east: 10, note: "mid-map, in the 7 m gap between two buildings (3.5 m from each wall)"}
 
 seeds: [1, 2, 3]
 
