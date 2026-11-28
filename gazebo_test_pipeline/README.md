@@ -4,6 +4,7 @@ Flies the ARES navigation solution in **Gazebo** (real rigid-body and rotor
 physics) under lidar faults and wind, and scores every flight with the same
 pass/fail rules as the MATLAB code: five single-drone experiments, and the same
 five with **three drones and the swarm hub** (see [Swarm hub](#swarm-hub-three-drones)).
+Step-by-step setup and run instructions: [RUNNING.md](RUNNING.md).
 
 **System under test** (chosen in `config/single_drone_scenarios.yaml`):
 
