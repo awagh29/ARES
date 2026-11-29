@@ -92,16 +92,22 @@ SHA-256: 55d9c804ff2ef84adb65c3d23e337cdfc278ae8bd8cb138b529cb26b9c04ef0b
 Source checkpoint SHA-256: 4ee32b8df900d959b7afc91e82a35c597cd7d1db47d06d4163c5c04231178e1c
 ```
 
-Weights/results are git-ignored. On another PC, copy the complete export folder
-to this path (or select its new path with `--model`); the setup script installs
-the runtime, not the private model artifact.
+| # | Scenario id | Lidar | Wind |
+|---|---|---|---|
+| 0 | `S0_baseline` (control run) | healthy | calm |
+| 1 | `S1_intermittent` | 5 random outages (MATLAB's generator and seeds) | calm |
+| 2 | `S2_blackout` | off for the whole flight | calm |
+| 3 | `S3_gusts_{light,medium,strong}` | healthy | gusts |
+| 4 | `S4_gusts_{light,medium,strong}_intermittent` | intermittent | gusts |
+| 5 | `S5_gusts_{light,medium,strong}_blackout` | blackout | gusts |
+| 6 | the same five with three drones + hub | `run_swarm_tests.py` | see below |
 
-The runner checks the file checksum, and MATLAB validates native inference
-parity when loading it. No training or weight updates occur. Healthy scans pass
-through; the CNN/GRU reconstruction is selected during injected outages. The
-model's map prior is retained. The planner and its route memory consume the
-**selected scan**, not Gazebo ground-truth building boxes. Ground truth is used
-separately for scoring and sensor validation.
+Wind levels: light = 1 m/s mean + 3 m/s gust peaks + 0.3 m/s turbulence;
+medium = 2 m/s mean + 6 m/s gust peaks + 0.6 m/s turbulence; strong = 3 m/s
+mean + 8 m/s gust peaks + 0.9 m/s turbulence (a limit test: beyond ~6 m/s
+relative wind the drag exceeds the controller's 1 m/s^2 horizontal authority).
+Single-drone gusts start in the first 2-22 s (the flight lasts ~30 s); swarm
+missions spread 28 gusts over 2-140 s (`config/*_scenarios.yaml`).
 
 ```text
 Gazebo odometry + organized LiDAR (WSL)
@@ -112,12 +118,30 @@ Gazebo odometry + organized LiDAR (WSL)
   -> calibrated velocity command -> Gazebo rotor / rigid-body physics (1 kHz)
 ```
 
-`matlab/runGuidanceBridge.m` calls the same `ares.mapTemporal` classes as the
-MATLAB experiment. Candidate trajectories include response delay, acceleration
-and stopping tails; stall recovery can temporarily move away from the goal to
-find observed free space. Planner/governor diagnostics go into `control.csv`;
-manifests record model and controller-source hashes. Reusing guidance does not
-establish plant parity or real-time performance.
+Every 0.01 s (lock-step, so results repeat exactly):
+
+1. Read the drone state from Gazebo and convert it to MATLAB's NED frame.
+2. **Lidar fault injection:** during an outage the scan is withheld and the
+   controller is told the lidar is down, exactly like the MATLAB model.
+3. The controller returns an acceleration and a yaw rate. For the CNN stack:
+   every 0.1 s MATLAB runs the reconstruction (real scan, or the CNN during an
+   outage) and the guidance (default: his planner + braking governor, which
+   returns a velocity command); every 0.01 s the velocity PID turns it into an
+   acceleration.
+4. That acceleration becomes a velocity set-point for Gazebo's multicopter
+   controller (calibrated by `scripts/diagnose.py`).
+5. **Wind:** the drag from (wind - drone velocity) is applied as a force on the
+   body (Gazebo persistent wrenches; the list is cleared every 50 entries so
+   long runs do not slow down, checked by `scripts/wrench_check.py`).
+6. Gazebo advances exactly one controller tick (1 ms physics steps).
+
+A run **passes** when the drone ends at rest within 0.35 m of the goal, never
+gets closer than 1.0 m to a building surface, stays within the altitude band,
+and the controller never failed (CNN: every outage scan was reconstructed;
+map-correction: every barrier-filter step was feasible). These are the rules of
+`evaluateAxisRun.m` + the matching `runMission.m`.
+
+## Setup (once, in WSL Ubuntu 26.04)
 
 ```bash
 python3 run_tests.py --list-controllers
@@ -161,36 +185,46 @@ Use the sourced **Ubuntu terminal**. W1 is NED `[15, 0, -7]`, W2 is
 seconds. First try one flight:
 
 ```bash
-python3 run_tests.py --scenario S0_baseline --start W1 --seed 513 --controller map-temporal-cnn --guidance planner --workers 1 --campaign local_baseline
+python3 run_tests.py --list                              # scenario ids
+python3 run_tests.py --scenario S0 --seed 1 --gui        # one run, watch it in the Gazebo window
+python3 run_tests.py --all --workers 3 --video           # 12 scenarios x 3 starts x seeds, 3 at a time, with videos
+python3 run_tests.py --scenario S3 S4 --seeds 1-3        # a subset
+python3 run_tests.py --all --controller map-correction   # the other controller
+python3 run_tests.py --all --guidance vfh                # Atharva's earlier VFH stack instead of the planner
+python3 run_tests.py --report results/single_drone_map-temporal-cnn_planner   # rebuild a report
 ```
 
-Each requested experiment, from both starts with the same frozen model and seed:
+Every scenario is flown from each start point in `starts:` (YAML: W1 (15, 0), W2
+(25, 0) and M1 (15, 10) mid-map between two buildings; all at 7 m altitude,
+goal (30, 35)) and each seed. `--start W1` limits it to one start.
+`--workers N` runs N simulations at once, each with its own MATLAB, Gazebo and
+ROS 2 domain (2 is safe on a 16 GB PC, 3 is the practical maximum); the longest
+runs (blackouts) start first.
+
+### Watching and videos (replay mode)
+
+The live test pauses Gazebo while MATLAB computes each command, so the GUI
+alternates play/pause. To see a run smoothly, replay it afterwards: the
+recorded flight is re-rendered frame by frame (25 fps, nothing re-simulated).
+The drone is drawn 3x larger, green while the lidar works and orange while the
+CNN reconstruction is used; a HUD shows time, lidar/CNN state, wind, clearance,
+a live mini-map and the final PASS/FAIL.
 
 ```bash
-# 0. Healthy LiDAR, calm (control)
-python3 run_tests.py --scenario S0_baseline --start W1 W2 --seed 513 --controller map-temporal-cnn --guidance planner
-
-# 1. Intermittent LiDAR: five seeded outages
-python3 run_tests.py --scenario S1_intermittent --start W1 W2 --seed 513 --controller map-temporal-cnn --guidance planner
-
-# 2. Complete LiDAR blackout from the start
-python3 run_tests.py --scenario S2_blackout --start W1 W2 --seed 513 --controller map-temporal-cnn --guidance planner
-
-# 3. Wind gusts, healthy LiDAR: light / medium / strong
-python3 run_tests.py --scenario S3 --start W1 W2 --seed 513 --controller map-temporal-cnn --guidance planner
-
-# 4. Wind gusts + intermittent LiDAR: all three levels
-python3 run_tests.py --scenario S4 --start W1 W2 --seed 513 --controller map-temporal-cnn --guidance planner
-
-# 5. Wind gusts + complete blackout: all three levels
-python3 run_tests.py --scenario S5 --start W1 W2 --seed 513 --controller map-temporal-cnn --guidance planner
+sudo apt install -y ffmpeg                                        # once, for MP4 encoding
+python3 scripts/replay.py results/<campaign>                      # every run in a campaign -> MP4s
+python3 scripts/replay.py results/<campaign> --organize           # sort existing videos into PASSED/FAILED
+python3 scripts/replay.py results/<campaign>/<scenario>/<run> --views overview --speed 2
+python3 scripts/replay.py results/<campaign>/<scenario>/<run> --watch   # watch in the Gazebo GUI
+python3 run_tests.py --scenario S1 --seed 513 --video             # run, then render its videos
 ```
 
-`S3`, `S4`, `S5` select prefixes. For one wind level, use the full ID, e.g.
-`S3_gusts_light`, `S4_gusts_medium_intermittent` or `S5_gusts_strong_blackout`.
-`--list` prints all **12** IDs. Mean/gust/turbulence settings are 1/3/0.3 m/s for
-light, 2/6/0.6 for medium and 3/8/0.9 for strong (a limit test). Combined wind can
-exceed the gust-peak parameter; realizations are recorded per run.
+Videos: `replay_overview.mp4` (angled view) and `replay_top.mp4` (top-down)
+in each run folder, plus copies sorted by experiment and outcome:
+`results/<campaign>/videos/<0_control..5_wind_gusts_plus_complete_blackout>/<PASSED|FAILED>/`.
+On Windows they are under `ARES\gazebo_test_pipeline\results\`. Campaign
+names are `single_drone_map-temporal-cnn_<guidance>` and
+`swarm_map-temporal-cnn_<guidance>`.
 
 ```bash
 python3 run_tests.py --list
@@ -205,7 +239,12 @@ delivery, rendering and physics can still vary. Start with `--workers 1`; every
 additional worker starts another MATLAB/Gazebo pair and ROS domain. `--gui`
 opens Gazebo and requires one worker.
 
-Compare guidance while keeping the model, start and seed fixed:
+`run_swarm_tests.py` flies a three-drone search-and-rescue mission in one
+Gazebo world, each drone running the same CNN + planner in its own MATLAB
+session (in parallel). Starts (`config/swarm_scenarios.yaml`, N/E m, 7 m
+altitude): UAV1 (0, 15), UAV2 (4, 19), UAV3 (15, 10) mid-map between two
+buildings. The drones talk only to the **hub**
+(`ares_gz/swarm/hub.py`, star topology, simulated radio delay and loss). The hub:
 
 ```bash
 python3 run_tests.py --scenario S1_intermittent --start W1 --seed 513 --controller map-temporal-cnn --guidance vfh --campaign compare_vfh

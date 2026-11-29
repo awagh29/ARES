@@ -45,7 +45,7 @@ def test_two_start_points_at_the_same_altitude_and_clear_of_buildings():
     from ares_gz.scene import scene_map
 
     matrix = load_matrix()
-    assert len(matrix.starts) == 2
+    assert len(matrix.starts) == 3
     altitude = matrix.mission["StartState"][2]
     scene = scene_map()
     for start in matrix.starts:
@@ -53,7 +53,7 @@ def test_two_start_points_at_the_same_altitude_and_clear_of_buildings():
         assert state[2] == -7 and (state[0], state[1]) != (0.0, 0.0)
         assert -5 <= state[0] <= 40 and -5 <= state[1] <= 40  # CNN training domain
         assert signed_box_distance(np.array(state[:3]), scene)[0] - 0.1 >= 1.0
-    assert len({(s.north, s.east) for s in matrix.starts}) == 2
+    assert len({(s.north, s.east) for s in matrix.starts}) == 3
 
 
 def test_videos_are_sorted_by_experiment_and_pass_fail(tmp_path):
