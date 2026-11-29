@@ -19,9 +19,9 @@ repo=$2
 python=$3
 if type module >/dev/null 2>&1; then
   module purge
-  module load "${ARES_APPTAINER_MODULE:-apptainer}"
-  if [[ ${ARES_MATLAB_MODULE:-matlab} != none ]]; then
-    module load "${ARES_MATLAB_MODULE:-matlab}"
+  module load "${ARES_APPTAINER_MODULE:-apptainer/1.5.5}"
+  if [[ ${ARES_MATLAB_MODULE:-matlab/2025b} != none ]]; then
+    module load "${ARES_MATLAB_MODULE:-matlab/2025b}"
   fi
 fi
 # Slurm B:USR1 targets this shell. Forward it to the driver and wait for its
