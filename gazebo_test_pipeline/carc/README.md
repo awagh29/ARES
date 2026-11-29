@@ -36,15 +36,20 @@ export ARES_CARC_PYTHON="$(command -v python)"
 
 module spider matlab
 module spider apptainer
-export ARES_MATLAB_MODULE=matlab
-export ARES_APPTAINER_MODULE=apptainer
+export ARES_MATLAB_MODULE=matlab/2025b
+export ARES_APPTAINER_MODULE=apptainer/1.5.5
 export ARES_GZ_IMAGE=/scratch1/awagh/ares-gazebo/runtime/jazzy-harmonic.sif
 ```
 
-Use the MATLAB module version available to your project. The bridge was
-developed/tested with R2026a and requires its UAV Toolbox functionality; native
-Linux release/toolbox/license compatibility is checked when MATLAB starts and
-initializes the model. If needed, set `ARES_MATLAB` to a native Linux `matlab`
+These module versions match the available CARC module list. The bridge was
+validated locally on Windows R2026a; R2025b on CARC still requires an allocated
+compatibility/smoke check. `createGuidanceFollower.m` omits the R2026a-only
+`InterpolateYaw` property on releases where yaw interpolation is always enabled.
+The frozen model and ROS/Gazebo image do not need rebuilding for this change.
+Use `checkGuidanceCompatibility` from `gazebo_test_pipeline/matlab` on a compute
+node before the smoke campaigns. It checks the actual follower outputs and
+frozen-model parity. Native Linux toolbox/license compatibility is also checked
+when the bridge initializes. If needed, set `ARES_MATLAB` to a native Linux `matlab`
 executable. Default module names are configurable above. The host-side launcher
 requires Python 3.10+ and PyYAML; the existing training Conda environment can supply
 them. Batch jobs retain the absolute Python executable from submission time.
@@ -72,7 +77,7 @@ Build on an allocated compute node, following your project's account rules:
 ```bash
 salloc --partition=main --nodes=1 --ntasks=1 --cpus-per-task=4 --mem=16G --time=01:00:00
 cd /scratch1/awagh/ARES
-module load apptainer
+module load apptainer/1.5.5
 mkdir -p /scratch1/awagh/ares-gazebo/runtime
 apptainer build /scratch1/awagh/ares-gazebo/runtime/jazzy-harmonic.sif gazebo_test_pipeline/carc/Apptainer.def
 exit
