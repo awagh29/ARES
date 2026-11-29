@@ -1,4 +1,4 @@
-name: MATLAB CI
+name: ARES CI
 
 on:
   push:
@@ -17,6 +17,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  gazebo-pipeline:
+    name: Gazebo and CARC campaign checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install 'numpy>=1.26,<2' 'scipy>=1.11,<2' 'PyYAML>=6,<7' 'matplotlib>=3.6,<4' 'pytest>=7,<9'
+      - name: Test navigation, frozen-model guards and CARC orchestration
+        run: python -m pytest gazebo_test_pipeline/tests -q --junitxml=ci-results/python-tests.xml
+      - name: Check batch script syntax and shell lint
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          bash -n run_ares_gazebo.slurm gazebo_test_pipeline/carc/*.sh
+          shellcheck -e SC1091 run_ares_gazebo.slurm gazebo_test_pipeline/carc/*.sh
+      - name: Preview complete single-UAV and swarm matrices without licenses or weights
+        run: |
+          bash gazebo_test_pipeline/carc/run_single_uav.sh --dry-run --output-root "$PWD/ci-results/plans"
+          bash gazebo_test_pipeline/carc/run_swarm.sh --dry-run --output-root "$PWD/ci-results/plans"
+      - name: Build the CARC-compatible ROS 2 Jazzy / Gazebo runtime
+        run: docker build -t ares-gazebo:ci gazebo_test_pipeline/carc
+      - name: Test actual Gazebo sensors and both video archives with software rendering
+        run: |
+          docker run --rm --init \
+            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace/gazebo_test_pipeline \
+            ares-gazebo:ci xvfb-run -a python3 carc/ci_smoke.py --output /workspace/ci-results/gazebo
+      - name: Upload CI checks, calibration, logs and replay videos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gazebo-carc-checks-${{ github.run_number }}
+          path: ci-results/
+          if-no-files-found: warn
+          retention-days: 14
+
   single-uav-mission:
     name: Nominal Single-UAV Telemetry
     runs-on: windows-latest
