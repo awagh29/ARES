@@ -1,0 +1,13 @@
+Bootstrap: docker
+From: ros:jazzy-ros-base-noble
+
+%files
+    gazebo_test_pipeline/carc/install_runtime.sh /usr/local/bin/ares-install-runtime
+    gazebo_test_pipeline/carc/container_entrypoint.sh /usr/local/bin/ares-gazebo-env
+
+%post
+    bash /usr/local/bin/ares-install-runtime
+    chmod 755 /usr/local/bin/ares-gazebo-env
+
+%runscript
+    exec /usr/local/bin/ares-gazebo-env "$@"
