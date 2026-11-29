@@ -7,8 +7,8 @@ Every 0.01 s tick (lock-step, like the single-drone runner):
     parallel, retargeting first if the hub gave it a new goal; each drone
     sends an uplink; the hub ticks and sends downlinks (through the simulated
     radio links);
-  * each drone's nominal velocity passes its CBF share (``agent.py``) and the
-    velocity PID; Gazebo advances one tick for all drones together.
+  * hub holds/speed caps apply to each nominal velocity; an optional CBF runs
+    only with separation_filter=cbf; the velocity PID drives Gazebo.
 """
 
 from __future__ import annotations
@@ -75,6 +75,7 @@ class SwarmConfig:
     gui: bool = False
     headless_rendering: bool = True
     drag: DragModel = field(default_factory=DragModel)
+    separation_filter: str = "none"
 
     def drone_options(self, spec: DroneSpec, index: int):
         faulty = self.faulty == "all" or spec.id in self.faulty
@@ -128,7 +129,7 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
                                     markers=[(f"victim_{v.id}", v.north, v.east) for v in config.victims],
                                     lidar=config.lidar_source == "gazebo"))
     hub = Hub(ids, {d: specs[d].slot for d in ids}, scene, config.hub)
-    agents = {d: DroneAgent(d) for d in ids}
+    agents = {d: DroneAgent(d, separation_filter=config.separation_filter) for d in ids}
     uplinks = {d: Link(config.comms, config.seed * 1000 + 10 + k) for k, d in enumerate(ids)}
     downlinks = {d: Link(config.comms, config.seed * 1000 + 20 + k) for k, d in enumerate(ids)}
     detector = VictimDetector(config.victims, scene, seed=config.seed)
@@ -139,6 +140,7 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
         "hub": asdict(config.hub), "comms": asdict(config.comms), "wind": wind.describe(),
         "outage_intervals_s": {d: schedules[d][2].tolist() for d in ids},
         "options": {d: options[d].to_dict() for d in ids}, "command_mapper": asdict(mapper),
+        "separation_filter": config.separation_filter,
         "vehicle": asdict(QuadParameters()),
     }
     if verbose:
@@ -157,7 +159,9 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
     ticks = int(round(stop_s / dt))
     end_reason = "time-limit"
     try:
-        list(pool.map(lambda d: controllers[d].start(options[d]), ids))  # MATLAB inits overlap
+        controller_info = list(pool.map(lambda d: controllers[d].start(options[d]), ids))
+        manifest["controller"] = controllers[ids[0]].name
+        manifest["controller_info"] = dict(zip(ids, controller_info))
         for d in ids:
             controllers[d].velocity_filter = (lambda t, state, nominal, agent=agents[d]:
                                               agent.filter(t, state.position_ned, nominal))
@@ -346,6 +350,7 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
         "schema": "ares-gz-swarm-summary-v1", "run_id": run_id, "scenario": config.scenario, "seed": config.seed,
         "campaign": config.campaign, "lidar_mode": config.lidar_mode, "faulty": config.faulty,
         "outage_sync": config.outage_sync, "wind": config.wind.name, "comms": config.comms.name,
+        "separation_filter": config.separation_filter,
         "mission_success": success, "termination_reason": "; ".join(reasons) or end_reason, "end_reason": end_reason,
         "error": error, "end_time_s": rows[ids[0]][-1]["time_s"] if rows[ids[0]] else None,
         "min_pairwise_distance_m": float(min(native_pair, min_pair)), "separation_required_m": separation,
@@ -384,18 +389,33 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
 
 
 def build_controllers(ids: list[str], model_path: str, export_python: str, guidance: str, port: int,
-                      manual_matlab: bool, log_root: Path) -> tuple[dict, list]:
+                      manual_matlab: bool, log_root: Path, expected_model_sha256: str | None = None,
+                      controller_name: str = "map-temporal-cnn") -> tuple[dict, list]:
     """One MATLAB guidance session per drone (they run in parallel)."""
     from ..matlab_bridge import MatlabBridge
+    from ..controllers import CONTROLLER_SPECS, make_controller
+    if not CONTROLLER_SPECS[controller_name].swarm:
+        raise ValueError(f"Controller {controller_name} has no swarm adapter")
 
     def start(k_d):
         k, d = k_d
         return MatlabBridge(port=port + k, launch=not manual_matlab, log_file=log_root / f"matlab_bridge_{d}.log")
 
-    with ThreadPoolExecutor(max_workers=len(ids)) as pool:  # MATLAB start-ups overlap
-        bridges = list(pool.map(start, enumerate(ids)))
-    controllers = {d: MapTemporalController(bridge, model_path, export_python, guidance)
-                   for d, bridge in zip(ids, bridges)}
+    futures = []
+    try:
+        with ThreadPoolExecutor(max_workers=len(ids)) as pool:  # MATLAB start-ups overlap
+            futures = [pool.submit(start, item) for item in enumerate(ids)]
+            bridges = [future.result() for future in futures]
+        controllers = {d: make_controller(controller_name, bridge=bridge, model_path=model_path,
+                                         export_python=export_python, guidance=guidance,
+                                         expected_model_sha256=expected_model_sha256)
+                       for d, bridge in zip(ids, bridges)}
+    except BaseException:
+        # A failed worker must not leave its successfully started peers running.
+        for future in futures:
+            if future.done() and not future.cancelled() and future.exception() is None:
+                future.result().close()
+        raise
     return controllers, bridges
 
 

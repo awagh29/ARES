@@ -22,7 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from ares_gz.controllers import CONTROLLERS, make_controller  # noqa: E402
+from ares_gz.controllers import CONTROLLERS, describe_controllers, make_controller  # noqa: E402
 from ares_gz.paths import RESULTS_ROOT  # noqa: E402
 from ares_gz.report import write_report  # noqa: E402
 from ares_gz.scenarios import DEFAULT_MATRIX, load_matrix  # noqa: E402
@@ -63,11 +63,11 @@ def build_controller(name: str, settings: dict, options: dict, worker: int):
     """One controller (and one MATLAB session) per worker, shared by all its runs."""
     if name == "map-correction":
         return make_controller(name, scene=scene_map()), None
-    from ares_gz.controllers.map_temporal import MapTemporalController
     from ares_gz.matlab_bridge import MatlabBridge
     from ares_gz.model_artifact import resolve_model
 
-    model_path, info = resolve_model(options["model"] or settings.get("model_path", ""))
+    expected = options.get("model_sha256") or (settings.get("model_sha256") if not options["model"] else None)
+    model_path, info = resolve_model(options["model"] or settings.get("model_path", ""), expected)
     if worker == 0:
         print(f"Model: {info.get('requested')}"
               + (f" (reusing export {info['reused_export']})" if "reused_export" in info else "")
@@ -76,7 +76,8 @@ def build_controller(name: str, settings: dict, options: dict, worker: int):
     bridge = MatlabBridge(port=options["port"] + worker, launch=not options["manual_matlab"],
                           log_file=RESULTS_ROOT / f"matlab_bridge_worker{worker}.log")
     guidance = options.get("guidance") or settings.get("guidance", "planner")
-    return MapTemporalController(bridge, model_path, export_python, guidance), bridge
+    return make_controller(name, bridge=bridge, model_path=model_path, export_python=export_python,
+                           guidance=guidance, expected_model_sha256=info["resolved_sha256"]), bridge
 
 
 def worker_main(worker: int, jobs, options: dict) -> int:
@@ -99,6 +100,8 @@ def worker_main(worker: int, jobs, options: dict) -> int:
             scenario_id, start_id, seed = job
             scenario, start = scenarios[scenario_id], starts[start_id]
             overrides = dict(matrix.mission, StartState=start.state(altitude_down))
+            if options.get("stop_time") is not None:
+                overrides["StopTimeS"] = options["stop_time"]
             config = RunConfig(scenario=scenario.id, lidar_mode=scenario.lidar, wind=scenario.wind, seed=seed,
                                controller=options["controller"], overrides=overrides, gui=options["gui"],
                                headless_rendering=options["headless_rendering"], campaign=options["campaign"],
@@ -122,21 +125,26 @@ def worker_main(worker: int, jobs, options: dict) -> int:
 
 
 def main() -> int:
+    from ares_gz.batch_signals import install_batch_signals
+    install_batch_signals()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--matrix", type=Path, default=DEFAULT_MATRIX, help="scenario YAML file")
     parser.add_argument("--list", action="store_true", help="list scenarios and exit")
+    parser.add_argument("--list-controllers", action="store_true", help="show registered controller choices and capabilities")
     parser.add_argument("--scenario", nargs="+", help="scenario ids or prefixes (e.g. S1 S4)")
     parser.add_argument("--all", action="store_true", help="run every scenario in the matrix")
     parser.add_argument("--seed", type=int, help="run a single seed")
     parser.add_argument("--seeds", type=parse_seeds, help="seed list, e.g. 1-10 or 1,4,513")
     parser.add_argument("--start", nargs="+", help="start point ids from the YAML (default: all)")
     parser.add_argument("--workers", type=int, default=1,
-                        help="simulations at once; each has its own MATLAB + Gazebo (2-3 on a 16 GB PC)")
+                        help="simulations at once; each starts its own MATLAB + Gazebo (start with 1)")
     parser.add_argument("--controller", choices=CONTROLLERS, help="override the YAML controller")
     parser.add_argument("--model", help="override controller.model_path (best.pt or model.mat)")
+    parser.add_argument("--model-sha256", help="require this checksum for an explicitly selected --model")
     parser.add_argument("--guidance", choices=("planner", "governor", "vfh"),
                         help="map-temporal guidance after the CNN (default from the YAML: planner)")
     parser.add_argument("--campaign", help="results sub-folder name (default from the YAML)")
+    parser.add_argument("--stop-time", type=float, help="override simulation duration (seconds, multiple of 0.1); short runs are setup checks")
     parser.add_argument("--gui", action="store_true", help="also open the Gazebo GUI to watch")
     parser.add_argument("--no-headless-rendering", action="store_true",
                         help="render the lidar through the desktop (WSLg) instead of headless EGL")
@@ -147,6 +155,15 @@ def main() -> int:
     parser.add_argument("--video", action="store_true",
                         help="after each run, render smooth replay videos (needs ffmpeg)")
     args = parser.parse_args()
+
+    if args.list_controllers:
+        print(describe_controllers())
+        return 0
+    if args.model_sha256 and not args.model:
+        parser.error("--model-sha256 requires --model")
+    if args.stop_time is not None and (not 0 < args.stop_time < float("inf") or
+                                       abs(args.stop_time * 10 - round(args.stop_time * 10)) > 1e-7):
+        parser.error("--stop-time must be positive and a multiple of 0.1 seconds")
 
     if args.report:
         print(write_report(args.report))
@@ -164,15 +181,20 @@ def main() -> int:
     controller_name = args.controller or matrix.controller["name"]
     guidance = args.guidance or matrix.controller.get("guidance", "planner")
     suffix = f"_{guidance}" if controller_name == "map-temporal-cnn" else ""
+    if args.stop_time is not None:
+        suffix += f"_limit{args.stop_time:g}s"
     campaign = args.campaign or f"{matrix.campaign}_{controller_name}{suffix}"
     jobs = build_jobs(matrix, args)
     workers = max(1, min(args.workers, len(jobs)))
     if args.gui and workers > 1:
         parser.error("--gui works with --workers 1 only")
     options = {"matrix": str(args.matrix), "controller": controller_name, "model": args.model, "guidance": guidance,
+               "model_sha256": args.model_sha256,
+               "stop_time": args.stop_time,
                "manual_matlab": args.manual_matlab, "port": args.port, "gui": args.gui,
                "headless_rendering": not args.no_headless_rendering, "campaign": campaign,
-               "video": args.video, "workers": workers, "domain_base": 40 + (os.getpid() % 40)}
+               "video": args.video, "workers": workers,
+               "domain_base": int(os.environ.get("ARES_ROS_DOMAIN", 40 + (os.getpid() % 40)))}
     print(f"{len(jobs)} run(s), {workers} worker(s), campaign '{campaign}'", flush=True)
     started = time.monotonic()
     if workers == 1:

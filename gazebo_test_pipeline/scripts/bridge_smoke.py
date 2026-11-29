@@ -39,10 +39,12 @@ def main() -> int:
     parser.add_argument("--manual-matlab", action="store_true")
     parser.add_argument("--guidance", choices=["planner", "governor", "vfh"], help="default from the YAML")
     parser.add_argument("--start", help="start point id from the YAML (e.g. W1); default mission.StartState")
+    parser.add_argument("--model", help="override the frozen model path")
     args = parser.parse_args()
 
     matrix = load_matrix()
-    model, info = resolve_model(matrix.controller["model_path"])
+    model, info = resolve_model(args.model or matrix.controller["model_path"],
+                               matrix.controller.get("model_sha256") if not args.model else None)
     print("model:", info)
     mission = dict(matrix.mission)
     if args.start:
@@ -57,7 +59,8 @@ def main() -> int:
     started = time.monotonic()
     with MatlabBridge(launch=not args.manual_matlab) as bridge:
         print(f"MATLAB connected after {time.monotonic() - started:.0f} s")
-        controller = MapTemporalController(bridge, model, guidance=guidance)
+        controller = MapTemporalController(bridge, model, guidance=guidance,
+                                           expected_model_sha256=info["resolved_sha256"])
         print("init:", controller.start(options))
         dt = controller.tick_s
         p = options.start_state[0:3].copy()

@@ -4,13 +4,15 @@
 # (ares_gz/swarm/hub.py) explores the map with the three drones, finds and
 # confirms victims, detects LiDAR failures with its trust model, contains the
 # unreliable drone and reassigns its work, then brings everyone to a
-# rendezvous slot. Drone pairs must never be closer than hub.separation_m.
+# rendezvous slot. Pair separation is scored against hub.separation_m;
+# separation_filter selects whether the optional pairwise CBF is used.
 
 campaign: swarm
 
 controller:
   name: map-temporal-cnn
-  model_path: "../Map Temporal Sparsity Invariant CNN_Latest/best.pt"
+  model_path: "results/map_temporal_exports/1365f14332f75a454137/model.mat"
+  model_sha256: "55d9c804ff2ef84adb65c3d23e337cdfc278ae8bd8cb138b529cb26b9c04ef0b"
   guidance: planner          # planner | governor | vfh (see single_drone_scenarios.yaml)
   export_python: ""
 
@@ -37,14 +39,15 @@ victims:
   - {id: v4, north: 10, east: 3}
 
 hub:
-  separation_m: 3.0          # the invariant: no two drones closer than this, ever
-  buffer_m: 0.5              # the CBF works on 3.5 m to absorb tracking lag
+  separation_m: 3.0          # measured pass/fail threshold for pair separation
+  buffer_m: 0.5              # optional CBF uses a 3.5 m target with this buffer
   gamma: 1.0
   explore_time_s: 100
   coverage_goal: 0.9
   hold_s: 3.0
 
 comms: nominal               # ideal | nominal (50 ms, 2% loss) | lossy (100 ms, 15% loss)
+separation_filter: none       # none | cbf; CBF is an explicit opt-in experiment
 
 seeds: [1]
 

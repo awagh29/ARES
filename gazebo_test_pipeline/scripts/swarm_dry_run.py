@@ -4,8 +4,9 @@
 Point-mass drones fly a simple go-to-goal + building-repulsion stand-in for the
 onboard planner, using the map ray cast as LiDAR. Everything else is the real
 code: outage schedules, victim camera, radio links, hub (trust, shared map,
-frontiers, allocation, victim confirmation, safe modes) and each drone's CBF
-filter. Use it to check hub behaviour and tune settings, not to score the model.
+frontiers, allocation, victim confirmation, safe modes). The optional pairwise
+CBF runs only with --separation-filter cbf. Use this to check hub behaviour,
+not to score the model.
 
     python3 scripts/swarm_dry_run.py --scenario S2_blackout
 """
@@ -57,6 +58,7 @@ def main() -> int:
     parser.add_argument("--scenario", default="S2_blackout")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--comms", default=None)
+    parser.add_argument("--separation-filter", choices=("none", "cbf"))
     args = parser.parse_args()
     data = load(DEFAULT_MATRIX)
     scenario = next(s for s in data["scenarios"] if s["id"].startswith(args.scenario))
@@ -64,13 +66,14 @@ def main() -> int:
     config = SwarmConfig(scenario["id"], scenario["lidar"], data["wind"][scenario["wind"]], args.seed,
                          data["drone_specs"], victims_from(data["victims"]), scenario.get("faulty", "all"),
                          scenario.get("outages", "independent"), PROFILES[args.comms or data.get("comms", "nominal")],
-                         hub_config, dict(data.get("mission") or {}))
+                         hub_config, dict(data.get("mission") or {}),
+                         separation_filter=args.separation_filter or data.get("separation_filter", "none"))
     scene = scene_map()
     ids = [d.id for d in config.drones]
     options = {d: config.drone_options(spec, k) for k, (d, spec) in enumerate(zip(ids, config.drones))}
     schedules = {d: outage_schedule(options[d]) for d in ids}
     hub = Hub(ids, {s.id: s.slot for s in config.drones}, scene, hub_config)
-    agents = {d: DroneAgent(d) for d in ids}
+    agents = {d: DroneAgent(d, separation_filter=config.separation_filter) for d in ids}
     up = {d: Link(config.comms, 10 + k) for k, d in enumerate(ids)}
     down = {d: Link(config.comms, 20 + k) for k, d in enumerate(ids)}
     detector = VictimDetector(config.victims, scene, seed=args.seed)

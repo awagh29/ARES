@@ -213,7 +213,10 @@ class ReplaySession:
                    ROS_DOMAIN_ID=str(process_domain_id()))
         self.env = env
         log_dir.mkdir(parents=True, exist_ok=True)
-        server = ["gz", "sim", "-s", "--headless-rendering", str(world_file)]
+        server = ["gz", "sim", "-s"]
+        if os.environ.get("ARES_GZ_HEADLESS_RENDERING", "1") != "0":
+            server.append("--headless-rendering")
+        server.append(str(world_file))
         self._spawn("server", server)
         if gui:
             self._spawn("gui", ["gz", "sim", "-g"])

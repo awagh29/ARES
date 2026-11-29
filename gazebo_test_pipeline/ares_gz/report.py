@@ -117,7 +117,9 @@ def _plots(campaign_dir: Path, groups: dict[str, list[dict]]) -> None:
     figure, axis = plt.subplots(figsize=(max(6, 1.1 * len(names)), 4))
     data = [[run["minimum_clearance_m"] for run in groups[name] if run.get("minimum_clearance_m") is not None]
             for name in names]
-    axis.boxplot(data, tick_labels=names) if data else None
+    if data:
+        axis.boxplot(data)
+        axis.set_xticks(np.arange(1, len(names) + 1), labels=names)
     required = next(iter(groups.values()))[0]["required_clearance_m"]
     axis.axhline(required, color="tab:red", linestyle="--", label=f"required {required} m")
     axis.axhline(0, color="black", linewidth=0.8)

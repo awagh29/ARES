@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -21,25 +22,62 @@ import numpy as np
 
 from .paths import PIPELINE_ROOT
 
-DEFAULT_MATLAB = os.environ.get("ARES_MATLAB", "/mnt/d/bin/matlab.exe")
+DEFAULT_MATLAB = None  # discover at launch, after the terminal environment is loaded
 
 
 class BridgeError(RuntimeError):
     pass
 
 
-def windows_path(path: Path | str) -> str:
-    """WSL path -> Windows path (identity when already on Windows)."""
+def local_path(path: Path | str) -> Path:
+    """Accept either Windows or WSL paths at the command line."""
     text = str(path)
-    if os.name == "nt" or not text.startswith("/"):
+    if os.name != "nt" and re.match(r"^[A-Za-z]:[\\/]", text):
+        if not shutil.which("wslpath"):
+            raise BridgeError("A Windows path on Linux requires WSL's wslpath utility.")
+        text = subprocess.run(["wslpath", "-u", text], check=True, capture_output=True, text=True).stdout.strip()
+    return Path(text)
+
+
+def find_matlab(explicit: str | None = None) -> str:
+    """Prefer an explicit install, then PATH, then installed Windows releases."""
+    requested = explicit or os.environ.get("ARES_MATLAB")
+    if requested:
+        resolved = str(local_path(requested))
+        if Path(resolved).is_file() or shutil.which(resolved):
+            return resolved
+        raise BridgeError(f"MATLAB not found at {requested}. Set ARES_MATLAB to the installed matlab.exe.")
+    for command in ("matlab", "matlab.exe"):
+        found = shutil.which(command)
+        if found:
+            return found
+    root = Path(os.environ.get("ProgramFiles", "C:/Program Files")) if os.name == "nt" else Path("/mnt/c/Program Files")
+    installs = sorted((root / "MATLAB").glob("R*/bin/matlab.exe"), reverse=True)
+    if installs:
+        return str(installs[0])
+    raise BridgeError("MATLAB was not found. Set ARES_MATLAB, e.g. /mnt/c/Program Files/MATLAB/R2026a/bin/matlab.exe.")
+
+
+def windows_path(path: Path | str) -> str:
+    """MATLAB-visible path: Windows under WSL, POSIX for native Linux/CARC.
+
+    ARES_MATLAB_PLATFORM=linux also selects native Linux from a WSL test shell.
+    """
+    text = str(path)
+    platform = os.environ.get("ARES_MATLAB_PLATFORM", "auto")
+    if platform not in ("auto", "linux", "windows"):
+        raise BridgeError("ARES_MATLAB_PLATFORM must be auto, linux or windows")
+    if platform == "linux" or os.name == "nt" or not text.startswith("/"):
         return text
     if shutil.which("wslpath"):
         return subprocess.run(["wslpath", "-w", text], check=True, capture_output=True, text=True).stdout.strip()
-    raise BridgeError(f"Cannot convert {text} to a Windows path (wslpath missing).")
+    if platform == "windows":
+        raise BridgeError(f"Cannot convert {text} to a Windows path (wslpath missing).")
+    return text
 
 
 class MatlabBridge:
-    def __init__(self, port: int = 0, matlab: str = DEFAULT_MATLAB, launch: bool = True,
+    def __init__(self, port: int = 0, matlab: str | None = DEFAULT_MATLAB, launch: bool = True,
                  log_file: Path | None = None, connect_timeout_s: float = 300.0, reply_timeout_s: float = 3600.0):
         self.server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -52,16 +90,27 @@ class MatlabBridge:
         self.connection: socket.socket | None = None
         self.reply_timeout_s = reply_timeout_s
         self.log_file = log_file or (PIPELINE_ROOT / "results" / "matlab_bridge.log")
-        if launch:
-            self._launch()
-        else:
-            print(f"Waiting for MATLAB: runGuidanceBridge(\"localhost\", {self.port})")
-        self.server.settimeout(connect_timeout_s)
+        self.ready_file = None
         try:
+            if launch:
+                self.matlab = find_matlab(matlab)
+                self._launch()
+            else:
+                print(f"Waiting for MATLAB: runGuidanceBridge(\"localhost\", {self.port})")
+                if os.environ.get("ARES_MATLAB_READY_DIR"):
+                    directory = Path(os.environ["ARES_MATLAB_READY_DIR"])
+                    directory.mkdir(parents=True, exist_ok=True)
+                    self.ready_file = directory / f"{self.port}.ready"
+                    self.ready_file.write_text(str(self.port))
+            self.server.settimeout(connect_timeout_s)
             self.connection, _ = self.server.accept()
         except socket.timeout as exc:
+            self.close()
             raise BridgeError(f"MATLAB did not connect within {connect_timeout_s:.0f} s. "
                               f"See {self.log_file}") from exc
+        except BaseException:
+            self.close()
+            raise
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.connection.settimeout(reply_timeout_s)
 
@@ -135,6 +184,7 @@ class MatlabBridge:
     def close(self) -> None:
         try:
             if self.connection is not None:
+                self.connection.settimeout(min(5, self.reply_timeout_s))
                 self.request({"type": "quit"})
         except Exception:
             pass
@@ -145,6 +195,8 @@ class MatlabBridge:
             except Exception:
                 pass
         self.connection = None
+        if self.ready_file is not None:
+            self.ready_file.unlink(missing_ok=True)
         if self.process is not None:
             try:
                 self.process.wait(timeout=30)

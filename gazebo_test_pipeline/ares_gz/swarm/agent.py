@@ -1,4 +1,4 @@
-"""Drone-side swarm logic: obey the hub's downlink and enforce the separation invariant.
+"""Drone-side swarm logic: hub holds/speed caps and optional separation filtering.
 
 The drone's own guidance (Atharva's CNN + planner + braking governor in
 MATLAB) produces a nominal velocity. Before it reaches the velocity PID, the
@@ -7,7 +7,7 @@ agent:
 * holds position (nominal 0) when the hub says ``hold`` or before the first
   downlink, and after ``comms_timeout_s`` without one (comms-loss safe mode);
 * clips speed to the hub's cap for the current mode;
-* projects the command onto its share of every pairwise CBF constraint,
+* with separation_filter=cbf, projects onto each pairwise CBF constraint,
   inflating each neighbour's radius by ``speed * age`` of the position the
   hub reported (so stale data stays conservative).
 """
@@ -22,7 +22,10 @@ from .hub import Downlink
 
 class DroneAgent:
     def __init__(self, drone: str, comms_timeout_s: float = 0.5, hold_cap_mps: float = 0.5,
-                 max_inflation_m: float = 2.0):
+                 max_inflation_m: float = 2.0, separation_filter: str = "none"):
+        if separation_filter not in ("none", "cbf"):
+            raise ValueError("separation_filter must be none or cbf")
+        self.separation_filter = separation_filter
         self.drone = drone
         self.comms_timeout_s = comms_timeout_s
         self.hold_cap_mps = hold_cap_mps
@@ -89,6 +92,10 @@ class DroneAgent:
         speed = np.linalg.norm(nominal)
         if speed > cap > 0:
             nominal = nominal * cap / speed
+        if self.separation_filter == "none":
+            self.last_filter = {"filter_enabled": 0}
+            return nominal
         safe, info = filter_velocity(nominal, position_ned, contracts, gamma, max(cap, 1e-3))
+        info["filter_enabled"] = 1
         self.last_filter = info
         return safe

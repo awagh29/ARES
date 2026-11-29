@@ -63,3 +63,8 @@ results/
 # Optional local CARC launcher output (cluster runs normally use ARES_RUN_ROOT)
 /exports/
 /launches/
+
+# Container and CI output; cluster campaign data live on scratch storage.
+*.sif
+/ares-gazebo.tar
+/ci-results/

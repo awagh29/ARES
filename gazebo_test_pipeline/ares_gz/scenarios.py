@@ -54,7 +54,9 @@ class Matrix:
             return list(self.scenarios)
         chosen = []
         for wanted in ids:
-            matches = [scenario for scenario in self.scenarios if scenario.id == wanted or scenario.id.startswith(wanted)]
+            matches = [scenario for scenario in self.scenarios if scenario.id == wanted]
+            if not matches:
+                matches = [scenario for scenario in self.scenarios if scenario.id.startswith(wanted)]
             if not matches:
                 raise SystemExit(f"Unknown scenario {wanted!r}. Use --list to see the ids.")
             chosen.extend(match for match in matches if match not in chosen)

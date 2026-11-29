@@ -47,13 +47,15 @@ class MapTemporalController(Controller):
     tick_s = 0.01
     guidance_period_s = 0.1
 
-    def __init__(self, bridge: MatlabBridge, model_path: str, export_python: str = "", guidance: str = "planner"):
+    def __init__(self, bridge: MatlabBridge, model_path: str, export_python: str = "", guidance: str = "planner",
+                 expected_model_sha256: str | None = None):
         if guidance not in GUIDANCE_MODES:
             raise ValueError(f"guidance must be one of {GUIDANCE_MODES}, not {guidance!r}")
         self.bridge = bridge
         self.model_path = model_path
         self.export_python = export_python
         self.guidance_mode = guidance
+        self.expected_model_sha256 = expected_model_sha256
         self.started = False
         # Optional hook (swarm): (time, state, nominal velocity) -> velocity sent to the velocity PID.
         self.velocity_filter = None
@@ -64,6 +66,8 @@ class MapTemporalController(Controller):
             value = getattr(options, name)
             payload[name] = [list(row) for row in value] if name in ("WorldBoundsNedM", "OutageIntervalsS") else value
         reply = self.bridge.init(payload, self.model_path, self.export_python, self.guidance_mode)
+        if self.expected_model_sha256 and reply.get("source_sha256") != self.expected_model_sha256:
+            raise BridgeError("MATLAB loaded a different model checksum from the selected frozen artifact.")
         self.started = True
         self.pid = PidCascade(self.tick_s)
         self.reference = np.asarray(options.StartState[0:3], float)
@@ -83,6 +87,7 @@ class MapTemporalController(Controller):
         return {"guidance": reply.get("guidance", self.guidance_mode),
                 "cruise_speed_mps": reply.get("cruise_speed_mps"), "waypoints_ned": reply.get("waypoints"), "artifact_path": reply.get("artifact_path"),
                 "model_source_sha256": reply.get("source_sha256"), "artifact_sha256": reply.get("artifact_sha256"),
+                "controller_sources": reply.get("controller_sources"),
                 "vfh_backend": reply.get("vfh_backend"),
                 "matlab_parity_passed": reply.get("parity_passed"),
                 "avoidance_safety_distance_m": reply.get("avoidance_safety_distance"),

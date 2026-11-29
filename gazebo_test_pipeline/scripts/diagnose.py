@@ -32,6 +32,7 @@ from ares_gz.gazebo import GazeboSession  # noqa: E402
 from ares_gz.navigation import virtual_lidar  # noqa: E402
 from ares_gz.navigation.lidar import gazebo_cloud_to_matlab_order  # noqa: E402
 from ares_gz.run import CALIBRATION_FILE  # noqa: E402
+from ares_gz.paths import RESULTS_ROOT  # noqa: E402
 from ares_gz.scene import scene_map  # noqa: E402
 from ares_gz.world import world_sdf  # noqa: E402
 
@@ -86,8 +87,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--gui", action="store_true")
     parser.add_argument("--no-headless-rendering", action="store_true")
+    parser.add_argument("--output", type=Path, help="persistent diagnostic directory (default: results/diagnostics/)")
     args = parser.parse_args()
-    workdir = Path(tempfile.mkdtemp(prefix="ares_gz_diag_"))
+    root = args.output or RESULTS_ROOT / "diagnostics"
+    root.mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix="ares_gz_diag_", dir=root))
     print(f"Diagnostics (logs in {workdir})")
     results: dict = {}
     all_ok = True

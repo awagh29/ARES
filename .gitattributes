@@ -1,5 +1,6 @@
 * text=auto
 *.slurm text eol=lf
+*.sh text eol=lf
 
 *.fig binary
 *.mat binary

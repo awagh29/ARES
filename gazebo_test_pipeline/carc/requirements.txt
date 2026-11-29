@@ -1,0 +1,2 @@
+# Host-side campaign preparation only. ROS/Gazebo dependencies live in the SIF.
+PyYAML>=6.0,<7

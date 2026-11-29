@@ -14,7 +14,8 @@ controller:
   name: map-temporal-cnn
   # Checkpoint (.pt) or exported model.mat. Relative paths are relative to the ARES folder.
   # An existing export in results/map_temporal_exports with the same checkpoint hash is reused.
-  model_path: "../Map Temporal Sparsity Invariant CNN_Latest/best.pt"
+  model_path: "results/map_temporal_exports/1365f14332f75a454137/model.mat"
+  model_sha256: "55d9c804ff2ef84adb65c3d23e337cdfc278ae8bd8cb138b529cb26b9c04ef0b"
   # Guidance after the reconstruction (ares.mapTemporal.defaultOptions):
   #   planner:  trajectory-sampling local planner + braking governor (default, his latest)
   #   governor: VFH + braking governor

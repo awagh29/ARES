@@ -176,18 +176,23 @@ class GazeboSession:
 
     def start(self) -> None:
         if shutil.which("gz") is None:
-            raise GazeboError("`gz` not found. Install Gazebo: sudo apt install ros-lyrical-ros-gz")
+            raise GazeboError("`gz` not found. Source /opt/ros/jazzy/setup.bash; see scripts/setup_windows.ps1.")
         os.environ["ROS_DOMAIN_ID"] = str(self.domain_id)
         os.environ["GZ_PARTITION"] = self.partition
         server = ["gz", "sim", "-s", "-v", "3"]
         if self.headless_rendering:
             server.append("--headless-rendering")
         server.append(str(self.world_file))  # no -r: start paused, we step it
-        self._spawn("gz_server", server)
-        if self.gui:
-            self._spawn("gz_gui", ["gz", "sim", "-g", "-v", "2"])
-        self._spawn("bridge", ["ros2", "run", "ros_gz_bridge", "parameter_bridge", *bridge_args(self.models)])
-        self._start_node()
+        try:
+            self._spawn("gz_server", server)
+            if self.gui:
+                self._spawn("gz_gui", ["gz", "sim", "-g", "-v", "2"])
+            self._spawn("bridge", ["ros2", "run", "ros_gz_bridge", "parameter_bridge", *bridge_args(self.models)])
+            self._start_node()
+        except BaseException:
+            # __exit__ is not called when __enter__/start fails.
+            self.close()
+            raise
 
     def _start_node(self) -> None:
         import rclpy
@@ -199,7 +204,9 @@ class GazeboSession:
         from std_msgs.msg import Bool
 
         if not rclpy.ok():
-            rclpy.init()
+            rclpy.init(domain_id=self.domain_id)
+        if rclpy.get_default_context().get_domain_id() != self.domain_id:
+            raise GazeboError("The existing ROS context is in a different domain; start a separate runner process.")
         self.node = rclpy.create_node(f"ares_gz_runner_{self.partition}")
         self._rclpy = rclpy
         self._Twist, self._Bool, self._EntityWrench, self._ControlWorld = Twist, Bool, EntityWrench, ControlWorld
@@ -222,7 +229,8 @@ class GazeboSession:
         while not self.control.wait_for_service(timeout_sec=0.5):
             self._check_processes()
             if wallclock.monotonic() > deadline:
-                raise GazeboError(f"Gazebo control service did not appear. See logs in {self.log_dir}")
+                raise GazeboError(f"Gazebo control service did not appear in ROS domain {self.domain_id}; "
+                                  f"visible nodes: {self.node.get_node_names()}. See logs in {self.log_dir}")
         # The bridge offers the ROS service before Gazebo has loaded the world; a step sent
         # then is lost. Wait until Gazebo itself advertises the control service.
         while not self._gazebo_service_ready():

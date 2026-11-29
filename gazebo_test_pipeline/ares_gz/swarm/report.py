@@ -11,7 +11,7 @@ import numpy as np
 COLUMNS = ["scenario", "seed", "mission_success", "termination_reason", "end_time_s", "min_pairwise_distance_m",
            "separation_invariant_held", "coverage", "victims_found", "victims_confirmed", "victims_total",
            "worst_active_clearance_m", "flag_latency_s", "quarantine_latency_s", "comms", "wind", "lidar_mode",
-           "faulty", "outage_sync", "directory"]
+           "faulty", "outage_sync", "separation_filter", "directory"]
 
 
 def _row(summary: dict) -> dict:

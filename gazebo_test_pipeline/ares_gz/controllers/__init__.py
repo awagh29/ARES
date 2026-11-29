@@ -1,13 +1,33 @@
 """Controllers ("systems under test") the Gazebo runner can fly.
 
-* ``map-temporal-cnn`` - Atharva's map-temporal sparsity-invariant CNN with the
-  original VFH/PID stack (default; guidance runs in MATLAB via the bridge).
+* ``map-temporal-cnn`` - Frozen map-temporal CNN with trajectory sampling,
+  braking and goal hold by default; MATLAB guidance through the bridge.
 * ``map-correction``   - Atharva's barrier/map-correction controller (Python port).
 """
 
+from dataclasses import dataclass
+
 from .base import Command, Controller, VehicleState
 
-CONTROLLERS = ("map-temporal-cnn", "map-correction")
+@dataclass(frozen=True)
+class ControllerSpec:
+    description: str
+    swarm: bool = False
+
+
+# Reserve new controller names here AND implement the factory branch below.
+# Swarm adapters additionally need retarget/update_guidance/control/finish.
+# pid.py is a tracking-loop helper, not a separately flyable controller.
+CONTROLLER_SPECS = {
+    "map-temporal-cnn": ControllerSpec("Frozen CNN/GRU + --guidance planner|governor|vfh", swarm=True),
+    "map-correction": ControllerSpec("Known-map correction with CBF (single-drone comparison only)"),
+}
+CONTROLLERS = tuple(CONTROLLER_SPECS)
+
+
+def describe_controllers() -> str:
+    return "\n".join(f"{name}: {spec.description}; swarm={'yes' if spec.swarm else 'no'}"
+                     for name, spec in CONTROLLER_SPECS.items())
 
 
 def make_controller(name: str, **kwargs) -> Controller:
@@ -20,4 +40,5 @@ def make_controller(name: str, **kwargs) -> Controller:
     raise ValueError(f"Unknown controller {name!r}; choose one of {CONTROLLERS}")
 
 
-__all__ = ["CONTROLLERS", "Command", "Controller", "VehicleState", "make_controller"]
+__all__ = ["CONTROLLERS", "CONTROLLER_SPECS", "ControllerSpec", "describe_controllers",
+           "Command", "Controller", "VehicleState", "make_controller"]

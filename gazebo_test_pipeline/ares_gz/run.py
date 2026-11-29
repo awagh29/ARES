@@ -17,6 +17,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import time as wallclock
 import uuid
 from dataclasses import asdict, dataclass, field
@@ -37,7 +38,8 @@ from .scene import SceneMap, scene_map
 from .wind import PRESETS, DragModel, WindField, WindProfile
 from .world import QuadParameters, world_sdf
 
-CALIBRATION_FILE = Path(__file__).resolve().parents[1] / "config" / "vehicle_calibration.json"
+CALIBRATION_FILE = Path(os.environ.get("ARES_GZ_CALIBRATION_FILE",
+    Path(__file__).resolve().parents[1] / "config" / "vehicle_calibration.json")).expanduser().resolve()
 PHYSICS_STEP_S = 0.001
 
 
@@ -70,6 +72,9 @@ class CommandMapper:
     def load() -> "CommandMapper":
         if CALIBRATION_FILE.exists():
             data = json.loads(CALIBRATION_FILE.read_text())
+            if (not data.get("all_checks_passed") or not (0.3 < float(data["gain_per_s"]) < 20)
+                    or data.get("frame") not in ("world", "heading")):
+                raise ValueError("Vehicle calibration failed; rerun python3 scripts/diagnose.py before flying.")
             return CommandMapper(gain_per_s=float(data["gain_per_s"]), frame=str(data["frame"]),
                                  lidar_flip_vertical=bool(data.get("lidar_flip_vertical", False)),
                                  lidar_flip_horizontal=bool(data.get("lidar_flip_horizontal", False)),
@@ -152,7 +157,11 @@ def run_scenario(config: RunConfig, controller: Controller | None = None, output
     if config.controller == "map-correction":
         route, plan_info = plan_cached(scene, options)
     else:
-        route, plan_info = np.vstack((options.start_state[0:3], options.goal_state[0:3])), {"planner": "none (waypoint follower + VFH)"}
+        route = np.vstack((options.start_state[0:3], options.goal_state[0:3]))
+        plan_info = {"guidance": controller.guidance_mode,
+                     "route_reference": "straight start-goal line for deviation reporting only",
+                     "planner": "MATLAB trajectory sampling + observed-route stall recovery"
+                                if controller.guidance_mode == "planner" else "MATLAB VFH"}
     times, enabled, intervals = outage_schedule(options)
     dt = controller.tick_s
     wind = WindField(config.wind_profile(), config.seed, options.StopTimeS, dt)
@@ -235,6 +244,9 @@ def run_scenario(config: RunConfig, controller: Controller | None = None, output
             }
             row.update(command.record)
             rows.append(row)
+            if verbose and k % max(1, round(5.0 / dt)) == 0:
+                print(f"  t={t:5.1f}s goal error={np.linalg.norm(p - options.goal_state[:3]):.2f} m "
+                      f"clearance={clearance:.2f} m lidar={int(available)}", flush=True)
             if -p[2] < 0.2 or clearance <= 0.0 or abs(state.euler_zyx[1]) > 1.2 or abs(state.euler_zyx[2]) > 1.2:
                 crashed = True
                 crash_kind = ("hit-ground" if -p[2] < 0.2 else "hit-building" if clearance <= 0.0
