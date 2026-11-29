@@ -335,6 +335,38 @@ and `drones/<UAV>/control.csv`. Results are git-ignored. Campaign reports includ
 CSV scores and plots. Check `mission_success`, `termination_reason`, `error`,
 minimum clearance and final errors in the summaries.
 
+Swarm runs also stream `logs/goal_states.csv`: one row per drone per 0.01 s
+control tick, including the final tick. `goal_n/e/d` (metres, North/East/Down)
+and `goal_vn/ve/vd` (m/s) are the full goal loaded in MATLAB; `goal_source`
+distinguishes the initial configured goal from a successful retarget. These
+values are also included in each drone's `control.csv`. The initial goal is
+logged even while the agent waits for its first task and holds position.
+
+`requested_goal_n/e/d` and `task/task_kind` describe the latest received hub
+downlink, with its timestamp/sequence. `retarget_status` is `accepted` or
+`rejected` only on an attempted update, and empty on other ticks;
+`retarget_goal_n/e/d` identifies that attempt and `retarget_error` explains a
+rejection. Attempts use the downlink available at the start of a 0.1 s guidance
+tick; a newer downlink can arrive later in that same tick. Rejected goals leave
+the loaded goal unchanged. `agent_holding` records the agent's zero-nominal-
+velocity hold decision (including stale communications), not mission arrival.
+The loaded goal stays unchanged between accepted updates. Guidance references
+(`ref_n/e/d`) and temporary local-planner targets (`planner_target_n/e/d`) in
+`control.csv` are separate from the mission goal.
+
+To extract goal history from a completed run, including older runs:
+
+```bash
+python3 scripts/export_swarm_goals.py results/<campaign>/<scenario>/seed####_<id>
+```
+
+This writes `logs/goal_states_recorded.csv`, ordered by simulation time and
+drone. For older files that only logged goal N/E, `goal_source` explicitly labels
+the configured fixed altitude and zero terminal velocity used to reconstruct
+the remaining components. Before the first retarget, the initial goal comes
+from `manifest.json`. Historical requested targets and rejection details are
+unavailable when they were not recorded.
+
 ```bash
 python3 run_tests.py --report results/local_all_planner
 python3 run_swarm_tests.py --report results/local_swarm_planner_none
