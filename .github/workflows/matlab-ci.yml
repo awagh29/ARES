@@ -44,6 +44,12 @@ jobs:
           bash gazebo_test_pipeline/carc/run_swarm.sh --dry-run --output-root "$PWD/ci-results/plans"
       - name: Build the CARC-compatible ROS 2 Jazzy / Gazebo runtime
         run: docker build -t ares-gazebo:ci gazebo_test_pipeline/carc
+      - name: Test scratch home and actual ROS logging with a read-only inherited home
+        run: |
+          docker run --rm --init \
+            -v "$GITHUB_WORKSPACE:/workspace" -w /workspace/gazebo_test_pipeline \
+            ares-gazebo:ci python3 -m pytest tests/test_carc_campaigns.py -q \
+              -k 'container_home or actual_ros_logging' --junitxml=/workspace/ci-results/ros-logging-tests.xml
       - name: Test actual Gazebo sensors and both video archives with software rendering
         run: |
           docker run --rm --init \

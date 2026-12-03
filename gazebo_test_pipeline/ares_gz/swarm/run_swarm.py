@@ -39,6 +39,7 @@ from ..wind import DragModel, WindField, WindProfile
 from ..world import QuadParameters, world_sdf
 from .agent import DroneAgent
 from .comms import PROFILES, CommsProfile, Link
+from .goal_logging import GOAL_LOG_FIELDS, goal_record
 from .hub import Hub, HubConfig, Uplink
 from .mapping import ring_from_scan
 from .trust import QUARANTINED
@@ -158,7 +159,13 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
     started = wallclock.monotonic()
     ticks = int(round(stop_s / dt))
     end_reason = "time-limit"
+    goal_stream = None
     try:
+        log_dir = directory / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        goal_stream = (log_dir / "goal_states.csv").open("w", newline="", buffering=1)
+        goal_writer = csv.DictWriter(goal_stream, fieldnames=GOAL_LOG_FIELDS)
+        goal_writer.writeheader()
         controller_info = list(pool.map(lambda d: controllers[d].start(options[d]), ids))
         manifest["controller"] = controllers[ids[0]].name
         manifest["controller_info"] = dict(zip(ids, controller_info))
@@ -177,6 +184,7 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
                     states[d] = VehicleState(t, s.position_ned, s.velocity_ned, s.euler_zyx, s.body_rates_frd)
             available = {d: availability_at(schedules[d][0], schedules[d][1], t) for d in ids}
             guidance_tick = controllers[ids[0]].is_guidance_tick(t)
+            retargets = {}
             if guidance_tick:
                 points = {}
                 for d in ids:
@@ -193,19 +201,24 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
 
                 def guide(d):
                     rejected = None
+                    retarget_status, retarget_error = "", ""
                     goal = agents[d].needs_retarget(t)
                     if goal is not None:
                         if controllers[d].retarget(states[d], goal):
                             agents[d].goal_ned = goal
                             retarget_count[d] += 1
+                            retarget_status = "accepted"
                         else:
                             rejected = agents[d].downlink.task_id
                             agents[d].rejected_goal = goal  # hold; do not retry the same target every tick
+                            retarget_status = "rejected"
+                            retarget_error = controllers[d].last_error or ""
                     ok = controllers[d].update_guidance(states[d], available[d], points[d])
-                    return d, ok, rejected
+                    return d, ok, rejected, goal, retarget_status, retarget_error
 
                 results = list(pool.map(guide, ids))
-                for d, ok, rejected in results:
+                for d, ok, rejected, goal, retarget_status, retarget_error in results:
+                    retargets[d] = (goal, retarget_status, retarget_error)
                     state = states[d]
                     seq[d] += 1
                     ring = None
@@ -241,6 +254,9 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
                 p = state.position_ned
                 clearance = float(signed_box_distance(p, scene)[0] - options[d].VehicleRadiusM)
                 downlink = agents[d].downlink
+                attempted, retarget_status, retarget_error = retargets.get(d, (None, "", ""))
+                goals = goal_record(agents[d], options[d].goal_state, t, guidance_tick,
+                                    attempted, retarget_status, retarget_error)
                 row = {"time_s": t, "n": p[0], "e": p[1], "d": p[2], "vn": state.velocity_ned[0],
                        "ve": state.velocity_ned[1], "vd": state.velocity_ned[2], "yaw": state.euler_zyx[0],
                        "pitch": state.euler_zyx[1], "roll": state.euler_zyx[2], "lidar_available": int(available[d]),
@@ -249,10 +265,10 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
                        "task": downlink.task_id if downlink else "", "task_kind": downlink.task_kind if downlink else "",
                        "speed_cap": downlink.speed_cap if downlink else 0.0, "min_pair_m": distance,
                        **{f"cbf_{key}": value for key, value in agents[d].last_filter.items()},
-                       "goal_n": agents[d].goal_ned[0] if agents[d].goal_ned is not None else "",
-                       "goal_e": agents[d].goal_ned[1] if agents[d].goal_ned is not None else ""}
+                       **goals}
                 row.update(command.record)
                 rows[d].append(row)
+                goal_writer.writerow(goals)
                 if -p[2] < 0.2 or clearance <= 0.0 or abs(state.euler_zyx[1]) > 1.2 or abs(state.euler_zyx[2]) > 1.2:
                     crashed = d
                     crash_info = ("hit-ground" if -p[2] < 0.2 else "hit-building" if clearance <= 0.0 else "lost-attitude")
@@ -280,6 +296,8 @@ def run_swarm(config: SwarmConfig, controllers: dict, output_root: Path | None =
         if verbose:
             print(f"  ERROR: {error}")
     finally:
+        if goal_stream is not None:
+            goal_stream.close()
         pool.shutdown(wait=True)
         session.close()
         for d in ids:
