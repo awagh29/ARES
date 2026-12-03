@@ -55,14 +55,6 @@ jobs:
           docker run --rm --init \
             -v "$GITHUB_WORKSPACE:/workspace" -w /workspace/gazebo_test_pipeline \
             ares-gazebo:ci xvfb-run -a python3 carc/ci_smoke.py --output /workspace/ci-results/gazebo
-      - name: Upload CI checks, calibration, logs and replay videos
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gazebo-carc-checks-${{ github.run_number }}
-          path: ci-results/
-          if-no-files-found: warn
-          retention-days: 14
 
   single-uav-mission:
     name: Nominal Single-UAV Telemetry
@@ -298,16 +290,3 @@ jobs:
                 lidarMetadata.observationDimension);
             fprintf("Valid return fraction: %.6f\n", ...
                 lidarMetadata.validReturnFraction);
-
-      - name: Upload nominal telemetry and validation results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: nominal-single-uav-telemetry-${{ github.run_number }}
-          if-no-files-found: warn
-          retention-days: 14
-          path: |
-            data/raw/**/manifest.json
-            data/raw/**/*_telemetry.mat
-            data/raw/**/validation/*.png
-            data/raw/**/validation/*.mat
