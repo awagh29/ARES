@@ -366,6 +366,15 @@ except InterruptedError:
                 driver.execute([sys.executable, str(listener), str(lease.port), "finish"], attempt, matlab=True)
             assert "native closed" in (attempt / "matlab_1.log").read_text()
             assert not (attempt / "ready" / f"{lease.port}.ready").exists()
+            invocation = json.loads((attempt / "invocation.json").read_text())
+            assert invocation["runtime_revision"] == "scratch-home-v1"
+            assert invocation["worker_sha256"] == campaign.sha256(run_task.__file__)
+            assert invocation["container_home"] == str(attempt / "home")
+            assert invocation["runtime_environment"]["ROS_LOG_DIR"] == str(attempt / "home/.ros/log")
+            assert set(invocation["runtime_environment"]) == {
+                "ROS_HOME", "ROS_LOG_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+                "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"}
+            assert "CARC runtime=scratch-home-v1" in (attempt / "console.log").read_text()
         finally:
             if thread:
                 thread.join(timeout=2)

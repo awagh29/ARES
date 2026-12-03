@@ -22,6 +22,8 @@ import uuid
 from campaign import sha256, write_json
 from videos import archive, has_telemetry
 
+RUNTIME_REVISION = "scratch-home-v1"
+
 
 class Lease:
     """A node-local, cross-job/user ROS-domain and TCP-port lease."""
@@ -227,7 +229,20 @@ class Driver:
         with ExitStack() as stack:
             log = stack.enter_context((attempt / "console.log").open("w"))
             invocation = self.container(command, attempt)
+            # Record only our directory settings, never the complete host environment.
+            runtime_env = {key: env["APPTAINERENV_" + key] for key in (
+                "ROS_HOME", "ROS_LOG_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+                "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR")}
+            worker = Path(__file__).resolve()
+            worker_sha = sha256(worker)
+            header = (f"CARC runtime={RUNTIME_REVISION} worker={worker} sha256={worker_sha}\n"
+                      f"Container HOME={attempt / 'home'} ROS_LOG_DIR={runtime_env['ROS_LOG_DIR']}\n")
+            print(header, end="", flush=True)
+            log.write(header)
+            log.flush()
             write_json(attempt / "invocation.json", dict(command=invocation, ros_domain=self.lease.domain,
+                       runtime_revision=RUNTIME_REVISION, worker=str(worker), worker_sha256=worker_sha,
+                       container_home=str(attempt / "home"), runtime_environment=runtime_env,
                        matlab_ports=list(range(self.lease.port, self.lease.port + (3 if self.task["kind"] == "swarm" else 1)))))
             self.child = subprocess.Popen(invocation, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
             try:

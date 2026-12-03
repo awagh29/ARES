@@ -204,6 +204,46 @@ The earlier worker combined `--no-home` with `APPTAINERENV_HOME`. Apptainer
 rejects that environment override, leaving ROS to write under the unmounted,
 read-only host home path. This is a container startup failure before navigation.
 
+If the same warning/error appears after submitting a new campaign, first verify
+which worker was copied. A new timestamp alone does not establish that the
+checkout contained the fix. On CARC, inspect the failing campaign's source and
+its actual launch arguments (replace the campaign path with your failed run):
+
+```bash
+campaign=/scratch1/awagh/ares-gazebo/campaigns/swarm_20261203T083226Z_d592d27c
+grep -n -E -- '--no-home|ROS_LOG_DIR|RUNTIME_REVISION' "$campaign/source/gazebo_test_pipeline/carc/run_task.py"
+cat "$campaign"/tasks/task_000/calibration_*/invocation.json
+```
+
+An old worker has `--no-home` and lacks the explicit `ROS_LOG_DIR` assignment.
+The current worker identifies itself as `scratch-home-v1` in Slurm stdout and at
+the top of each `console.log`. Each `invocation.json` records its source path,
+SHA-256, home and selected runtime directory settings (not the host environment).
+If those settings are correct but ROS still uses `/home1/awagh`, preserve both
+the invocation record and console output: that points to a subsequent runtime
+override rather than an unpatched worker.
+
+Transfer from Windows PowerShell using a relative source path, then verify the
+destination checkout before submitting:
+
+```powershell
+Set-Location A:\Projects\ARES
+Get-FileHash .\gazebo_test_pipeline\carc\run_task.py -Algorithm SHA256
+scp .\gazebo_test_pipeline\carc\run_task.py awagh@hpc-transfer1.usc.edu:/scratch1/awagh/ARES/gazebo_test_pipeline/carc/run_task.py
+```
+
+```bash
+cd /scratch1/awagh/ARES
+pwd -P
+sha256sum gazebo_test_pipeline/carc/run_task.py
+grep -n -E 'RUNTIME_REVISION|ROS_LOG_DIR=str' gazebo_test_pipeline/carc/run_task.py
+```
+
+The SHA-256 must match the Windows output (case does not matter). If your CARC
+checkout is elsewhere, use that same absolute directory in both the transfer
+destination and the commands. A transfer to a different checkout will not fix
+the worker copied by the launcher you are running.
+
 The worker now mounts each attempt's scratch `home/` using `--home SRC:DEST`
 and explicitly sets `ROS_HOME`, `ROS_LOG_DIR` and the XDG cache/config/state/runtime
 directories to writable scratch paths. This applies to calibration, flights and
