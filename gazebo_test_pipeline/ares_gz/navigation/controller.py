@@ -54,9 +54,30 @@ class MapCorrectionController:
         self.last_scan_index = -1
         self.measured_world = np.zeros((0, 3))
         self.cached: ControllerOutput | None = None
+        
+    def set_route(self, route_ned: np.ndarray, options: NavigationOptions) -> None:
+        """Swarm retarget: fly a new route to a new goal without restarting the barrier filter.
+        As this way, the waypoint index restarts at the first waypoint after the routes start. The tick clock
+        and the cached measured surfaces are kept, so the acceleration stays continous across the swicth."""
+        
+        route = np.asarray(route_ned, dtype=float).reshape(-1, 3)
+        if route.shape[0] < 2:
+            raise ValueError("A route needs a start and at least one waypoint")
+        self.route = route
+        self.options = options
+        self.index = 1
+        self.cached = None
+        
+    def step(self, points, position, velocity, euler_zyx, lidar_available: bool, time_s: float,
+             desired_velocity_filter=None) -> ControllerOutput:
+        """Just reworked this a little
+        `stepImpl``. ``points`` is the (10740,3) sensor-frame scan in MATLAB order, or None.
 
-    def step(self, points, position, velocity, euler_zyx, lidar_available: bool, time_s: float) -> ControllerOutput:
-        """``stepImpl``. ``points`` is the (10740,3) sensor-frame scan in MATLAB order, or None."""
+        ``desired_velocity_filter`` (swarm only, default None = MATLAB behaviour)
+        maps the route-following desired velocity to the velocity the swarm agent
+        allows (hub hold, speed cap, optional pairwise CBF). It runs *before* the
+        obstacle barrier QP, so the QP stays the last safety layer."""
+        
         time_s = float(time_s)
         if time_s == self.last_time and self.cached is not None:
             return self.cached
@@ -91,6 +112,10 @@ class MapCorrectionController:
         speed = min(o.CruiseSpeedMps, o.PositionGain * distance,
                     math.sqrt(2 * o.BrakingDecelerationMps2 * max(distance - 0.1, 0.0)))
         desired_velocity = speed * delta / max(distance, 1e-12)
+        if desired_velocity_filter is not None:
+            desired_velocity = np.asarray(desired_velocity_filter(desired_velocity), dtype=float).reshape(3)
+            if not np.all(np.isfinite(desired_velocity)):
+                raise RuntimeError("The swarm velocity filter returned a non-finite velocity.")
         nominal = o.VelocityGain * (desired_velocity - v)
         u, info = correct_motion(p, v, nominal, self.previous, self.scene.box_min, self.scene.box_max, o, measured_world)
         # Static NED allocator of the MATLAB guidance plant (kept for parity).
@@ -116,6 +141,7 @@ class MapCorrectionController:
         self.last_time = time_s
         self.cached = output
         return output
+
 
 
 def debug_virtual_scan(scene: SceneMap, position, euler_zyx) -> np.ndarray:
