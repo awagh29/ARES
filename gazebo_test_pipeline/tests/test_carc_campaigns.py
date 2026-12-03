@@ -24,7 +24,7 @@ def matrix(kind):
                                                 else "swarm_scenarios.yaml")).read_text())
 
 
-@pytest.mark.parametrize("kind,tasks,missions", [("single", 12, 72), ("swarm", 13, 13)])
+@pytest.mark.parametrize("kind,tasks,missions", [("single", 12, 108), ("swarm", 13, 13)])
 def test_complete_yaml_matrix_is_planner_only_without_dropping_calm_seeds(kind, tasks, missions):
     plan = campaign.task_matrix(kind, matrix(kind))
     assert len(plan) == tasks and all(t["guidance"] == "planner" for t in plan)
@@ -128,6 +128,64 @@ def test_case_commands_pin_model_and_keep_cbf_out(prepared):
     assert command[command.index("--separation-filter") + 1] == "none"
 
 
+@pytest.mark.parametrize("renderer", ["nvidia", "software"])
+def test_container_home_and_ros_logs_use_writable_attempt_scratch(tmp_path, monkeypatch, renderer):
+    monkeypatch.setenv("HOME", "/home1/awagh")
+    monkeypatch.setenv("APPTAINERENV_HOME", "/legacy/unsupported")
+    monkeypatch.setenv("SINGULARITYENV_HOME", "/legacy/unsupported")
+    monkeypatch.setenv("APPTAINERENV_ROS_LOG_DIR", "/home1/awagh/.ros/log")
+    plan = dict(directory=str(tmp_path), snapshot=str(PIPELINE.parent), image="fixture.sif", renderer=renderer)
+    driver = run_task.Driver(plan, {"kind": "swarm"}, SimpleNamespace(domain=99), tmp_path)
+    first = tmp_path / "calibration"
+    env = driver.environment(first)
+    command = driver.container(["python3", "scripts/diagnose.py"], first)
+    assert command[command.index("--home") + 1] == f"{first / 'home'}:{first / 'home'}"
+    assert "--no-home" not in command
+    assert "APPTAINERENV_HOME" not in env and "SINGULARITYENV_HOME" not in env
+    assert env["HOME"] == os.environ["HOME"] == "/home1/awagh"  # Host MATLAB keeps its home.
+    assert env["APPTAINERENV_ROS_HOME"] == str(first / "home/.ros")
+    assert env["APPTAINERENV_ROS_LOG_DIR"] == str(first / "home/.ros/log")
+    for key in ("ROS_HOME", "ROS_LOG_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"):
+        path = Path(env["APPTAINERENV_" + key])
+        assert path.is_relative_to(first) and path.is_dir()
+        probe = path / "write_probe"
+        probe.write_text("writable")
+        probe.unlink()
+    if os.name != "nt":
+        assert (first / "runtime").stat().st_mode & 0o777 == 0o700
+    second = driver.environment(tmp_path / "render")
+    assert second["APPTAINERENV_ROS_LOG_DIR"] != env["APPTAINERENV_ROS_LOG_DIR"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Actual ROS runtime check runs in Linux ROS container CI")
+def test_actual_ros_logging_works_even_when_inherited_home_is_read_only(tmp_path):
+    pytest.importorskip("rclpy")
+    plan = dict(directory=str(tmp_path), snapshot=str(PIPELINE.parent), renderer="software")
+    driver = run_task.Driver(plan, {"kind": "single"}, SimpleNamespace(domain=79), tmp_path)
+    env = driver.environment(tmp_path / "attempt")
+    env.update({k.removeprefix("APPTAINERENV_"): v for k, v in env.copy().items() if k.startswith("APPTAINERENV_")})
+    # /sys is read-only even for root in the standard CI container. Exercise the
+    # ROS_LOG_DIR override independently of the home-mount command construction.
+    env["HOME"] = "/sys"
+    command = ["bash", str(PIPELINE / "carc/container_entrypoint.sh"), sys.executable, "-c", '''
+import rclpy
+rclpy.init(domain_id=79)
+node = rclpy.create_node('ares_scratch_logging_regression')
+try:
+    node.get_logger().info('ARES scratch logging verified')
+finally:
+    node.destroy_node()
+    rclpy.shutdown()
+''']
+    broken = subprocess.run(command, env=dict(env, ROS_LOG_DIR="/sys/.ros/log"),
+                            capture_output=True, text=True, timeout=30)
+    assert broken.returncode != 0 and "Failed to create log directory" in broken.stderr
+    result = subprocess.run(command, env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    logs = list(Path(env["ROS_LOG_DIR"]).rglob("*.log"))
+    assert any("ARES scratch logging verified" in log.read_text() for log in logs)
+
+
 def summary_fixture(root, passed=True, start="W1", run_id="unique-run"):
     run = root / run_id
     run.mkdir(parents=True)
@@ -188,6 +246,7 @@ def test_task_finishes_failed_missions_but_requires_videos_and_recovers_without_
     _, _, plan, _ = prepared
     task = plan["tasks"][0]
     task["cases"] = task["cases"][:1]
+    task["cases"][0]["starts"] = ["W1", "W2"]
     calls = []
     class FixtureDriver(run_task.Driver):
         def execute(self, command, attempt, *, matlab=False):
@@ -243,6 +302,7 @@ os.chdir(args[args.index('--pwd') + 1])
 command = args[args.index('/usr/local/bin/ares-gazebo-env') + 1:]
 env = dict(os.environ)
 env.update({k[len('APPTAINERENV_'):]:v for k,v in os.environ.items() if k.startswith('APPTAINERENV_')})
+env['HOME'] = args[args.index('--home') + 1].split(':', 1)[1]
 os.execvpe(command[0], command, env)
 ''')
     native = executable(tmp_path / "matlab", '''
@@ -306,6 +366,15 @@ except InterruptedError:
                 driver.execute([sys.executable, str(listener), str(lease.port), "finish"], attempt, matlab=True)
             assert "native closed" in (attempt / "matlab_1.log").read_text()
             assert not (attempt / "ready" / f"{lease.port}.ready").exists()
+            invocation = json.loads((attempt / "invocation.json").read_text())
+            assert invocation["runtime_revision"] == "scratch-home-v1"
+            assert invocation["worker_sha256"] == campaign.sha256(run_task.__file__)
+            assert invocation["container_home"] == str(attempt / "home")
+            assert invocation["runtime_environment"]["ROS_LOG_DIR"] == str(attempt / "home/.ros/log")
+            assert set(invocation["runtime_environment"]) == {
+                "ROS_HOME", "ROS_LOG_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME",
+                "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "TMPDIR"}
+            assert "CARC runtime=scratch-home-v1" in (attempt / "console.log").read_text()
         finally:
             if thread:
                 thread.join(timeout=2)
