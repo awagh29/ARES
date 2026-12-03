@@ -68,3 +68,4 @@ results/
 *.sif
 /ares-gazebo.tar
 /ci-results/
+/output/

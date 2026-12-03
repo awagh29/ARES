@@ -172,7 +172,11 @@ class Driver:
 
     def container(self, command, attempt):
         p = self.plan
-        args = [shutil.which("apptainer") or "apptainer", "exec", "--cleanenv", "--no-home",
+        # HOME is managed by Apptainer, not APPTAINERENV_HOME (which it rejects).
+        # Use the same scratch path inside/outside, including for ROS and caches.
+        home = attempt / "home"
+        args = [shutil.which("apptainer") or "apptainer", "exec", "--cleanenv",
+                "--home", f"{home}:{home}",
                 "--bind", f"{p['directory']}:{p['directory']}",
                 "--bind", f"{p['snapshot']}:{p['snapshot']}:ro",
                 "--pwd", str(Path(p["snapshot"]) / "gazebo_test_pipeline")]
@@ -189,6 +193,7 @@ class Driver:
     def environment(self, attempt):
         plan, lease = self.plan, self.lease
         self.pid_file = attempt / "runner_pid.json"
+        home = attempt / "home"
         values = dict(ARES_MATLAB_PLATFORM="linux", ARES_ROS_DOMAIN=str(lease.domain),
                       ARES_GZ_RESULTS_ROOT=str(attempt / "results"),
                       ARES_GZ_CALIBRATION_FILE=str(self.directory / "vehicle_calibration.json"),
@@ -196,13 +201,22 @@ class Driver:
                       ARES_MATLAB_READY_DIR=str(attempt / "ready"),
                       CYCLONEDDS_URI="file://" + plan["snapshot"] + "/gazebo_test_pipeline/config/cyclonedds_local.xml",
                       RMW_IMPLEMENTATION="rmw_cyclonedds_cpp", PYTHONUNBUFFERED="1",
-                      PYTHONPATH=plan["snapshot"] + "/gazebo_test_pipeline", HOME=str(attempt / "home"),
+                      PYTHONPATH=plan["snapshot"] + "/gazebo_test_pipeline",
+                      ROS_HOME=str(home / ".ros"), ROS_LOG_DIR=str(home / ".ros/log"),
+                      XDG_CACHE_HOME=str(home / ".cache"), XDG_CONFIG_HOME=str(home / ".config"),
+                      XDG_STATE_HOME=str(home / ".local/state"), XDG_RUNTIME_DIR=str(attempt / "runtime"),
                       TMPDIR=str(attempt / "tmp"), OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
         if plan["renderer"] == "software":
             values.update(LIBGL_ALWAYS_SOFTWARE="1", ARES_GZ_HEADLESS_RENDERING="0")
         for name in ("home", "tmp", "ready", "results"):
             (attempt / name).mkdir(parents=True, exist_ok=True)
+        for name in ("ROS_HOME", "ROS_LOG_DIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"):
+            Path(values[name]).mkdir(parents=True, exist_ok=True)
+        Path(values["XDG_RUNTIME_DIR"]).chmod(0o700)
         env = dict(os.environ)
+        # Also discard legacy exports from the submitting shell.
+        env.pop("APPTAINERENV_HOME", None)
+        env.pop("SINGULARITYENV_HOME", None)
         env.update({"APPTAINERENV_" + key: value for key, value in values.items()})
         return env
 
