@@ -20,7 +20,8 @@ class ControllerSpec:
 # pid.py is a tracking-loop helper, not a separately flyable controller.
 CONTROLLER_SPECS = {
     "map-temporal-cnn": ControllerSpec("Frozen CNN/GRU + --guidance planner|governor|vfh", swarm=True),
-    "map-correction": ControllerSpec("Known-map correction with CBF (single-drone comparison only)"),
+    "map-correction": ControllerSpec("Known-map A* route + obstacle CBF-QP; swarm tasks re-plan onboard, no MATLAB",
+                                    swarm=True),
 }
 CONTROLLERS = tuple(CONTROLLER_SPECS)
 

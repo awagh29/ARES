@@ -414,7 +414,9 @@ def build_controllers(ids: list[str], model_path: str, export_python: str, guida
     from ..controllers import CONTROLLER_SPECS, make_controller
     if not CONTROLLER_SPECS[controller_name].swarm:
         raise ValueError(f"Controller {controller_name} has no swarm adapter")
-
+    if controller_name == "map-correction":
+        scene = scene_map()
+        return {d: make_controller(controller_name, scene=scene) for d in ids}, []
     def start(k_d):
         k, d = k_d
         return MatlabBridge(port=port + k, launch=not manual_matlab, log_file=log_root / f"matlab_bridge_{d}.log")

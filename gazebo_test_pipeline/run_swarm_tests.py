@@ -117,7 +117,11 @@ def main() -> int:
     controller_name = args.controller or controller.get("name", "map-temporal-cnn")
     if not CONTROLLER_SPECS[controller_name].swarm:
         parser.error(f"{controller_name} supports single-drone runs only; its swarm retargeting adapter is not implemented")
-    guidance = args.guidance or controller.get("guidance", "planner")
+    uses_matlab = controller_name != "map-correction"
+    if not uses_matlab and args.guidance:
+        print(f"Note: --guidance {args.guidance} only applies to map-temporal-cnn;"
+              "map-correction ignores it and re-plans its own A* route. ")
+    guidance = (args.guidance or controller.get("guidance", "planner")) if uses_matlab else "astar"
     separation_filter = args.separation_filter or data.get("separation_filter", "none")
     suffix = f"_limit{args.stop_time:g}s" if args.stop_time is not None else ""
     campaign = args.campaign or f"{data.get('campaign', 'swarm')}_{controller_name}_{guidance}_{separation_filter}{suffix}"
@@ -129,11 +133,17 @@ def main() -> int:
     mission = dict(data.get("mission") or {})
     if args.stop_time is not None:
         mission["StopTimeS"] = args.stop_time
-    from ares_gz.model_artifact import resolve_model
-    expected = args.model_sha256 or (controller.get("model_sha256") if not args.model else None)
-    model_path, info = resolve_model(args.model or controller["model_path"], expected)
-    print(f"Model: {info.get('requested')}   guidance: {guidance}   campaign: {campaign}")
-    export_python = os.environ.get("ARES_EXPORT_PYTHON", controller.get("export_python", "") or "")
+    
+    if uses_matlab:
+        from ares_gz.model_artifact import resolve_model
+        expected = args.model_sha256 or (controller.get("model_sha256") if not args.model else None)
+        model_path, info = resolve_model(args.model or controller["model_path"], expected)
+        print(f"Model: {info.get('requested')} guidance: {guidance} campaign: {campaign}")
+        export_python = os.environ.get("ARES_EXPORT_PYTHON", controller.get("export_python", "") or "")
+    else:
+        model_path, info, export_python = "", {"resolved_sha256": None}, ""
+        print(f"Controller: map-correction (A* barrier QP, no MATLAB) campaign: {campaign}")
+    
     ids = [spec.id for spec in data["drone_specs"]]
     os.environ.setdefault("ARES_ROS_DOMAIN", str(60 + os.getpid() % 30))
     controllers, bridges = build_controllers(ids, model_path, export_python, guidance, args.port,

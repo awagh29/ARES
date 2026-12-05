@@ -53,7 +53,7 @@ def test_matlab_explicit_install_and_invalid_override(tmp_path, monkeypatch):
 
 def test_controller_registry_exposes_capabilities_and_rejects_unknown():
     assert CONTROLLER_SPECS["map-temporal-cnn"].swarm
-    assert not CONTROLLER_SPECS["map-correction"].swarm
+    assert CONTROLLER_SPECS["map-correction"].swarm #this is the A* re-plan swarm adapter
     assert "planner|governor|vfh" in describe_controllers()
     with pytest.raises(ValueError, match="Unknown controller"):
         make_controller("not-a-controller")
@@ -145,7 +145,6 @@ def test_partial_gazebo_startup_cleans_the_server(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("arguments,message", [
     (["--scenario", "does-not-exist"], "Unknown scenario"),
-    (["--scenario", "S0", "--controller", "map-correction"], "single-drone runs only"),
     (["--scenario", "S0", "--stop-time", "nan"], "positive and a multiple"),
 ])
 def test_bad_swarm_cli_selection_never_launches_matlab(arguments, message, monkeypatch, capsys):
