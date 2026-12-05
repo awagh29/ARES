@@ -47,9 +47,9 @@ class MapCorrectionAdapter(Controller):
         
 
     def start(self, options: NavigationOptions, route_hint=None) -> dict:
-        if planned_here: # here the swarm runner does not plan, each drone plans its own start
+        planned_here = route_hint is None
+        if planned_here:
             route_hint = self.planner(self.scene, options).WaypointsNedM
-        
         self.controller = MapCorrectionController(self.scene, options, route_hint)
         self._reset_swarm_state()
         return  {"route_ned": [list(map(float, row)) for row in route_hint],
